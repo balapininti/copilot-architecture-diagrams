@@ -129,6 +129,21 @@ A call to a service whose repo isn't in the folder stays a red loose end.
 Copilot may not add links. Anything it suspects is connected is recorded as a suggestion
 in `groups.json` (or the gitdiagram file) and drawn dotted, never solid.
 
+## Presentation (slides)
+
+Ask "make a presentation of the architecture" (or "slides I can show the team"). Copilot
+asks which jobs or transactions to feature, then runs `present`, which writes one file,
+`architecture-diagrams\presentation.html`:
+
+- a cover, the counts, and how to read the lines
+- the landscape, one slide per application, one per flow you asked for, the repo link map
+- the open questions (loose ends and partly known links) and what to do next
+
+Every picture is the one `draw` makes, unchanged. The file opens in any browser with
+nothing installed and nothing fetched. Arrow keys or a click move between slides, `N`
+shows the notes for a slide, and printing from the browser saves a PDF with one slide per
+page. Options: `--title`, `--app` and `--flow` (each repeatable), `--max-apps`.
+
 ## Diagram of one repo (gitdiagram)
 
 Ask "create a gitdiagram for claims-batch" (or "how is claims-batch put together?"). The

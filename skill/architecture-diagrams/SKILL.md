@@ -1,6 +1,6 @@
 ---
 name: architecture-diagrams
-description: Draws architecture diagrams (an SVG picture and an editable draw.io file every time, plus Mermaid, HTML or Excalidraw and a links report) of mainframe COBOL, JCL, CICS, DB2, MQ, Java and Angular repos, from a scan of the code with file-and-line evidence for every link. Use when the user asks for an architecture diagram, to draw the landscape, to show a batch job or online transaction end to end, for an application diagram, a repo link map, what depends on this repo or what breaks if it changes, a whiteboard or C4 picture of their repos, or a gitdiagram (a diagram of one repo, how a repo is put together, its structure).
+description: Draws architecture diagrams (an SVG picture and an editable draw.io file every time, plus Mermaid, HTML or Excalidraw and a links report) of mainframe COBOL, JCL, CICS, DB2, MQ, Java and Angular repos, from a scan of the code with file-and-line evidence for every link. Use when the user asks for an architecture diagram, to draw the landscape, to show a batch job or online transaction end to end, for an application diagram, a repo link map, what depends on this repo or what breaks if it changes, a whiteboard or C4 picture of their repos, a gitdiagram (a diagram of one repo, how a repo is put together, its structure), or a presentation, slide deck or walkthrough of the architecture (one HTML file of slides built from the same diagrams).
 ---
 
 # Architecture diagrams
@@ -277,3 +277,50 @@ Boxes are clickable, with relative links to the files: the SVG (browser or VS Co
 the draw.io file open them. Mermaid links work in the VS Code preview but are off on
 GitHub and Azure DevOps. Excalidraw resolves them against the app, so they will likely not
 open. The `architecture-diagrams` folder must stay beside the cloned repos.
+
+### 8. Presentation (slides)
+
+For "presentation", "slide deck", "slides", "walk me through the architecture", "something
+I can show the team". It writes one file, `architecture-diagrams/presentation.html`:
+
+`python "<skill>/scripts/run.py" present --workspace "<ws>" [--title "<title>"] [--app "<application>"]... [--flow "<job, transaction, page or endpoint>"]... [--max-apps <n>]`
+
+The slides, in order: a cover, the counts, how to read the lines, the landscape, one slide
+per application, one per `--flow`, the repo link map, the open questions (loose ends and
+partly known links from those pictures) and what to do next. Every picture is the one
+`draw` makes for that level, placed unchanged. **The command writes every slide. Never
+edit `presentation.html`, and never add a slide, a sentence or a link of your own to it.**
+
+Before you run it:
+
+1. Do steps 1 to 3 first if they are not done (scan, environment names, application
+   groups). The slides use the groups.
+2. **Flows are never chosen for the user.** Ask which jobs, transactions, pages or
+   endpoints the audience cares about, and match their words to names with the scope rule
+   in step 4. If they want none, run it without `--flow`.
+3. Without `--app`, every application gets a slide, up to `--max-apps` (6). If the output
+   prints `Applications without a slide: ...`, say which, and offer to run it again with
+   `--app` for the ones they want or a higher `--max-apps`.
+4. `--title` is the cover title. Ask if they want one; the default is the folder name.
+
+It prints:
+
+```
+Wrote:
+  ...\architecture-diagrams\presentation.html
+Slides: 14 (Landscape, Application claims-api, ..., Flow CLMD100, Repo link map)
+Applications without a slide: ...
+Open questions listed: 5 of 18
+```
+
+Reply with the path, the `Slides:` line, the `Applications without a slide:` line if there
+is one, the `Open questions listed:` line, and every `WARNING:` and `Note:`. Then say how
+to use the file: it opens in any browser with nothing installed and nothing fetched; arrow
+keys or a click move between slides; `N` shows the notes for a slide (the scan's notes and
+top issues for that picture); printing from the browser saves it as a PDF, one slide per
+page. For an editable picture of any slide, use `draw` at that level and scope: it writes
+the `.drawio` file and the links report.
+
+Exit code `2` means an `--app` or `--flow` named nothing. It prints `Did you mean: ...`;
+offer those names, as in step 4.
+

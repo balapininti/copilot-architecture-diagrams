@@ -78,6 +78,14 @@ def _build_parser() -> argparse.ArgumentParser:
                               "repo's files into a gitdiagram"))
     p.add_argument("--repo", required=True, help="the repo folder name")
     common(sub.add_parser("init-config", help="write archdiag.config.json from the scan"))
+    p = common(sub.add_parser("present", help="write presentation.html: the estate as slides"))
+    p.add_argument("--title", default=None, help="the title on the cover (default: the folder name)")
+    p.add_argument("--app", action="append", default=[], help="an application to give a slide; "
+                   "repeat for several (default: every application, up to --max-apps)")
+    p.add_argument("--flow", action="append", default=[], help="a job, transaction, page route or "
+                   "endpoint to give a slide; repeat for several (default: none)")
+    p.add_argument("--max-apps", type=int, default=6, help="most application slides when --app "
+                   "is not given (default 6)")
     return parser
 
 
@@ -338,6 +346,51 @@ def _stray_gitdiagram_files(out_dir: Path, r) -> List[str]:
     return out
 
 
+def _scope_exit(e, level: str, scope: Optional[str], r: Resolved) -> _Exit:
+    """The exit-2 message for a scope that names nothing, with the names it may have meant."""
+    if level == "flow" and scope:  # a job name may be what was meant
+        jobs = sorted(set(n.name for n in r.nodes.values() if n.kind == "job"))
+        close = difflib.get_close_matches(scope.upper(), jobs, n=3, cutoff=0.6)
+        e.suggestions = close + [x for x in e.suggestions if x not in close]
+    hint = "; ".join("list --what %s" % w for w in LEVEL_LISTING.get(level, ["applications"]))
+    lines = [e.message]
+    if e.suggestions and "did you mean" not in e.message.lower():
+        lines.append("Did you mean: %s" % ", ".join(e.suggestions))
+    elif e.suggestions:
+        lines = [e.message.split("; did you mean")[0] + ".",
+                 "Did you mean: %s" % ", ".join(e.suggestions)]
+    lines.append("To see the choices, run: " + " or ".join(
+        "python run.py %s --workspace <folder>" % h for h in hint.split("; ")))
+    return _Exit(2, "\n".join(lines))
+
+
+def _summary_line(view) -> str:
+    """``Summary: N nodes, N links: ...``. Ruling 10: the total adds up; job-structure
+    ("starts") lines are not links."""
+    st = {CONFIRMED: 0, PARTIAL: 0, LOOSE: 0}
+    for e in view.edges:
+        st[e.status] = st.get(e.status, 0) + 1
+    struct = sum(1 for e in view.edges if e.status == STRUCTURAL)
+    summary = ("Summary: %d nodes, %d links: %d confirmed, %d partly known, %d loose ends"
+               % (len(view.nodes), len(view.edges) - struct, st[CONFIRMED], st[PARTIAL],
+                  st[LOOSE]))
+    if struct:
+        summary += "; %d job-structure line%s" % (struct, "" if struct == 1 else "s")
+    return summary
+
+
+def _on_boxes_line(view) -> str:
+    """``Counted on boxes, not drawn as lines: ...``, or "" when every link is a line."""
+    on = _on_boxes(view)
+    if not on:
+        return ""
+    parts = [("partly known", sum(1 for e in on if e.status == PARTIAL)),
+             ("loose ends", sum(1 for e in on if e.status == LOOSE)),
+             ("shared code", sum(1 for e in on if e.status == CONFIRMED))]
+    return "Counted on boxes, not drawn as lines: %s" % ", ".join(
+        "%d %s" % (c, t) for t, c in parts if c)
+
+
 def _cmd_draw(args, workspace: Path, out_dir: Path, notice: Callable[[str], None]) -> int:
     from .render import report, style_a, style_b, style_c, style_d
     from .layout import layout_notes
@@ -369,20 +422,7 @@ def _cmd_draw(args, workspace: Path, out_dir: Path, notice: Callable[[str], None
     try:
         view = build_view(r, g, view_level, scope, gitdiagram=gd)
     except ScopeError as e:
-        if level == "flow" and scope:  # a job name may be what was meant
-            jobs = sorted(set(n.name for n in r.nodes.values() if n.kind == "job"))
-            close = difflib.get_close_matches(scope.upper(), jobs, n=3, cutoff=0.6)
-            e.suggestions = close + [x for x in e.suggestions if x not in close]
-        hint = "; ".join("list --what %s" % w for w in LEVEL_LISTING.get(level, ["applications"]))
-        lines = [e.message]
-        if e.suggestions and "did you mean" not in e.message.lower():
-            lines.append("Did you mean: %s" % ", ".join(e.suggestions))
-        elif e.suggestions:
-            lines = [e.message.split("; did you mean")[0] + ".",
-                     "Did you mean: %s" % ", ".join(e.suggestions)]
-        lines.append("To see the choices, run: " + " or ".join(
-            "python run.py %s --workspace <folder>" % h for h in hint.split("; ")))
-        raise _Exit(2, "\n".join(lines))
+        raise _scope_exit(e, level, scope, r)
     if gd is not None:
         view.notes += _stray_gitdiagram_files(out_dir, r)
     renderers = {"a": style_a.render, "b": style_b.render, "c": style_c.render, "d": style_d.render}
@@ -403,30 +443,16 @@ def _cmd_draw(args, workspace: Path, out_dir: Path, notice: Callable[[str], None
         if note in said or (gd is not None and re.match(r"^\d+ files? not yet grouped$", note)):
             continue  # the "Not yet grouped: N files" line below says it
         notice("Note: %s" % note)
-    st = {CONFIRMED: 0, PARTIAL: 0, LOOSE: 0}
-    for e in view.edges:
-        st[e.status] = st.get(e.status, 0) + 1
     _warn_unanalyzed(r.inventory, links)
     if gd is not None:
         _gitdiagram_lines(view, gd, links)
     print("Wrote:")
     for p in written:
         print("  %s" % p)
-    # Ruling 10: the total adds up; job-structure ("starts") lines are not links
-    struct = sum(1 for e in view.edges if e.status == STRUCTURAL)
-    summary = ("Summary: %d nodes, %d links: %d confirmed, %d partly known, %d loose ends"
-               % (len(view.nodes), len(view.edges) - struct, st[CONFIRMED], st[PARTIAL],
-                  st[LOOSE]))
-    if struct:
-        summary += "; %d job-structure line%s" % (struct, "" if struct == 1 else "s")
-    print(summary)
-    on = _on_boxes(view)
-    if on:  # nothing leaves a picture without being counted
-        parts = [("partly known", sum(1 for e in on if e.status == PARTIAL)),
-                 ("loose ends", sum(1 for e in on if e.status == LOOSE)),
-                 ("shared code", sum(1 for e in on if e.status == CONFIRMED))]
-        print("Counted on boxes, not drawn as lines: %s (see %s)"
-              % (", ".join("%d %s" % (c, t) for t, c in parts if c), links))
+    print(_summary_line(view))
+    on_line = _on_boxes_line(view)
+    if on_line:  # nothing leaves a picture without being counted
+        print("%s (see %s)" % (on_line, links))
     print("Top issues:")
     issues = _top_issues(view, r)
     for line in issues or ["- none"]:
@@ -434,9 +460,134 @@ def _cmd_draw(args, workspace: Path, out_dir: Path, notice: Callable[[str], None
     return 0
 
 
+def _cmd_present(args, workspace: Path, out_dir: Path, notice: Callable[[str], None]) -> int:
+    """Write presentation.html: the landscape, the applications, the flows asked for, the repo
+    link map and the open questions, as slides. Every picture is the one ``draw`` makes for
+    that level; nothing is drawn or linked here."""
+    from .render import deck, style_a, style_b, style_c, style_d
+    from .layout import layout_notes
+    from .summary import list_items
+    from .views import ScopeError, build_view
+    _check_workspace(workspace)
+    config = load_config(out_dir, notice)
+    r = _load_current(workspace, out_dir, config, notice)
+    g = _groups(out_dir, r, notice)
+    renderers = {"a": style_a.render, "b": style_b.render, "c": style_c.render, "d": style_d.render}
+    names = {"landscape": "Landscape", "application": "Application", "flow": "Flow",
+             "repomap": "Repo link map"}
+    all_apps = [line.split("\t", 1)[0] for line in list_items(r, g, "applications")]
+    apps = list(args.app) if args.app else all_apps[:max(0, args.max_apps)]
+    left_out = [] if args.app else all_apps[len(apps):]
+    wanted = [("landscape", None)] + [("application", a) for a in apps] \
+        + [("flow", f) for f in args.flow] + [("repomap", None)]
+
+    pictures, issues, seen = [], [], set()
+    for level, scope in wanted:
+        view_level = level
+        if level == "flow":
+            view_level = "flow_job" if _is_job(r, scope) else "flow_tx"
+        try:
+            view = build_view(r, g, view_level, scope)
+        except ScopeError as e:
+            raise _scope_exit(e, level, scope, r)
+        svg = renderers[DEFAULT_STYLE[level]](view, nodes=r.nodes)["svg"]
+        notes = view.notes + layout_notes(view)
+        top = _top_issues(view, r)
+        for line in top:
+            if line not in seen:
+                seen.add(line)
+                issues.append((names[level] + (" " + scope if scope else ""), line))
+        draw_cmd = "draw --level %s%s" % (level, ' --scope "%s"' % scope if scope else "")
+        pictures.append({
+            "kind": "diagram", "eyebrow": names[level], "title": view.title or scope or names[level],
+            "lede": _summary_line(view)[len("Summary: "):], "svg": svg, "foot": _on_boxes_line(view),
+            "notes": ["Notes:"] + ["  " + n for n in notes or ["none"]] + ["Top issues:"]
+            + ["  " + t for t in top or ["- none"]]
+            + ["For the editable draw.io file and the links report, run: " + draw_cmd]})
+
+    st = {CONFIRMED: 0, PARTIAL: 0, LOOSE: 0}
+    for e in r.edges:
+        st[e.status] = st.get(e.status, 0) + 1
+    title = args.title or workspace.name
+    slides = [{
+        "kind": "cover", "eyebrow": "Architecture from the code", "title": title,
+        "lede": "Drawn from a scan of %d repo%s. Every line has a file and a line number behind it."
+                % (len(r.inventory.repos), "" if len(r.inventory.repos) == 1 else "s"),
+        "tags": ["Landscape", "Applications"] + (["Flows"] if args.flow else []) + ["Repo links",
+                                                                                      "Open questions"],
+        "notes": ["Made by the architecture-diagrams skill. Press N for notes, arrow keys to move, "
+                  "Ctrl+P to save as a PDF."]}, {
+        "kind": "cards", "eyebrow": "The estate at a glance", "title": "What the scan found",
+        "lede": "Counts across every repo in the folder.",
+        "cards": [
+            {"tag": "REPOS", "big": len(r.inventory.repos), "body": "cloned in the workspace folder"},
+            {"tag": "APPLICATIONS", "big": len(all_apps), "body": "groups of code that belong together"},
+            {"tag": "CONFIRMED", "big": st[CONFIRMED], "body": "links with both ends found in the code"},
+            {"tag": "PARTLY KNOWN", "big": st[PARTIAL], "body": "worked out at run time, or ambiguous"},
+            {"tag": "LOOSE ENDS", "big": st[LOOSE], "body": "only one side found in these repos"}],
+        "notes": ["Scanned: " + _counts_line(r.inventory, r)]}, {
+        "kind": "rows", "eyebrow": "How to read the pictures", "title": "Four kinds of line",
+        "rows": [
+            {"tone": "confirmed", "tag": "SOLID", "title": "Confirmed",
+             "text": "Both ends were found in the code, with exactly one match."},
+            {"tone": "partial", "tag": "DOTTED ORANGE", "title": "Partly known",
+             "text": "Worked out at run time, ambiguous, or a suggestion to check."},
+            {"tone": "loose", "tag": "RED, ENDS IN A DOT", "title": "Loose end",
+             "text": "Only one side was found. A repo may be missing, or the link leaves the estate."},
+            {"tone": "shared", "tag": "DASHED BROWN", "title": "Shared code",
+             "text": "A copybook used by more than one program."}],
+        "notes": ["Step numbers in a flow follow the order of the statements in the source."]}]
+    slides += pictures
+    if left_out:
+        slides.append({
+            "kind": "rows", "eyebrow": "Not shown", "title": "Applications without a slide",
+            "lede": "Ask for any of them by name to add its slide.",
+            "rows": [{"tag": "APPLICATION", "title": a, "text": 'present --app "%s"' % a}
+                     for a in left_out[:8]]
+            + ([{"tag": "", "title": "... %d more" % (len(left_out) - 8),
+                 "text": "list --what applications"}] if len(left_out) > 8 else []),
+            "notes": ["Left out: " + ", ".join(left_out)]})
+    rows = []
+    for where, line in issues[:5]:
+        m = re.match(r"^- (.*?) \[(partial|loose)\]: (.*)$", line)
+        link, status, reason = m.groups() if m else (line.lstrip("- "), "partial", "")
+        rows.append({"tone": status, "tag": "LOOSE END" if status == "loose" else "PARTLY KNOWN",
+                     "title": link if len(link) <= 90 else link[:87] + "...", "text": "%s (%s)" % (reason, where) if reason else where})
+    slides.append({
+        "kind": "rows", "eyebrow": "Open questions", "title": "What the code alone does not settle",
+        "lede": ("The first %d of %d, from the pictures in this deck. The links reports list every one."
+                 % (len(rows), len(issues))) if rows else
+                "None of the pictures in this deck has a loose end or a partly known link.",
+        "rows": rows, "notes": [line for _, line in issues] or ["none"]})
+    slides.append({
+        "kind": "rows", "eyebrow": "Next", "title": "Before anyone plans from these pictures", "dark": False,
+        "rows": [
+            {"tag": "1", "title": "Check a sample",
+             "text": "A developer who knows the code checks the links report for a few jobs and "
+                     "transactions, and reports any missed or wrong link."},
+            {"tag": "2", "title": "Close the open questions",
+             "text": "Clone a missing repo, confirm environment names, or name the outside system."},
+            {"tag": "3", "title": "Go deeper where it matters",
+             "text": "Draw one application, job or transaction on its own for the editable file."}],
+        "notes": ["Every picture here can be drawn on its own with draw --level ..., which also "
+                  "writes the draw.io file and the links report."]})
+
+    path = out_dir / "presentation.html"
+    _write(path, deck.deck_html(title, slides))
+    _warn_unanalyzed(r.inventory, out_dir / "summary.md")
+    print("Wrote:")
+    print("  %s" % path)
+    print("Slides: %d (%s)" % (len(slides), ", ".join(
+        "%s%s" % (names[level], " " + scope if scope else "") for level, scope in wanted)))
+    if left_out:
+        print("Applications without a slide: %s" % ", ".join(left_out))
+    print("Open questions listed: %d of %d" % (len(rows), len(issues)))
+    return 0
+
+
 COMMANDS = {"scan": _cmd_scan, "summary": _cmd_summary, "list": _cmd_list,
             "draw": _cmd_draw, "gitdiagram-context": _cmd_gitdiagram_context,
-            "init-config": _cmd_init_config}
+            "init-config": _cmd_init_config, "present": _cmd_present}
 
 
 def _plain_output() -> None:

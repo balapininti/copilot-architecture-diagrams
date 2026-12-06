@@ -40,6 +40,14 @@
       "args": ["${userHome}/.copilot/skills/architecture-diagrams/scripts/run.py", "list", "--what", "${input:archdiagWhat}", "--workspace", "${workspaceFolder}"],
       "problemMatcher": [],
       "presentation": {"reveal": "always", "panel": "dedicated", "clear": true}
+    },
+    {
+      "label": "Architecture diagrams: presentation (slides)",
+      "type": "process",
+      "command": "python",
+      "args": ["${userHome}/.copilot/skills/architecture-diagrams/scripts/run.py", "present", "--workspace", "${workspaceFolder}"],
+      "problemMatcher": [],
+      "presentation": {"reveal": "always", "panel": "dedicated", "clear": true}
     }
   ],
   "inputs": [
